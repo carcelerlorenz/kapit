@@ -1,0 +1,301 @@
+rules_version = '2';
+
+// Kapit security rules.
+//
+// Residents (anonymous accounts for now) can create reports and "Ligtas ako"
+// check-ins, and read only their own.
+//
+// BDRRMC staff log in with email and password and must have an active
+// staff/{uid} document ({ name, role: staff | captain | admin, active }).
+// They can read all reports and check-ins, change a report's status, and
+// encode reports received by radio, phone or walk-in. Nobody can delete.
+//
+// Admins manage staff/{uid} from the dashboard's Staff panel.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function staffDoc() {
+      return /databases/$(database)/documents/staff/$(request.auth.uid);
+    }
+
+    function isStaff() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && exists(staffDoc())
+        && get(staffDoc()).data.active == true
+        && get(staffDoc()).data.role in ['staff', 'captain', 'admin', 'superadmin'];
+    }
+
+    // Roles: superadmin = captain (full powers) > admin > staff.
+    // Kapitan, Admin and Super Admin post the barangay's official alerts and
+    // manage Staff accounts. Only Super Admin manages Admin, Kapitan and
+    // Super Admin accounts, and deletes reports (spam, tests).
+    function isAdmin() {
+      return isStaff() && get(staffDoc()).data.role in ['admin', 'captain', 'superadmin'];
+    }
+
+    function myRole() {
+      return get(staffDoc()).data.role;
+    }
+
+    // Super Admin and the Kapitan have full powers.
+    function isSuperAdmin() {
+      return isStaff() && myRole() in ['superadmin', 'captain'];
+    }
+
+    // Who may touch an account with this role (create, change, remove):
+    // Staff accounts: any admin. Admin/Kapitan: Super Admin or Kapitan.
+    // Super Admin accounts: only another Super Admin.
+    function canHandleRole(role) {
+      return role == 'staff'
+        || (isSuperAdmin() && (role != 'superadmin' || myRole() == 'superadmin'));
+    }
+
+    match /reports/{reportId} {
+      allow create: if request.auth != null
+        && ((validResidentReport(request.resource.data)
+             && notBlocked()
+             && countedToday(reportId))
+            || (isStaff() && validStaffReport(request.resource.data)));
+      allow read: if request.auth != null
+        && (resource.data.reporterUid == request.auth.uid || isStaff());
+      // Staff change only the status (and who/when).
+      allow update: if isStaff()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'updatedAt', 'updatedBy'])
+        && request.resource.data.status in ['pending', 'verified', 'dispatched', 'resolved', 'rejected']
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      // Super Admin removes fake, spam or test reports.
+      allow delete: if isSuperAdmin();
+    }
+
+    // Each phone's report count for today (Philippine time). The app saves
+    // it together with every report, in one batch: up to 2 complaints and 5
+    // emergencies a day (COMPLAINTS_PER_DAY, EMERGENCIES_PER_DAY in
+    // src/config.js). Past that, the app shows Call and Text instead.
+    // Nobody can lower or delete the count, so the only way around it is a
+    // new anonymous account (clearing the browser), which App Check slows down.
+    match /limits/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create: if validLimit(uid, request.resource.data)
+        && countsUp(0, 0, request.resource.data);
+      allow update: if validLimit(uid, request.resource.data)
+        && ((resource.data.day == phDay()
+             && countsUp(resource.data.get('complaints', 0), resource.data.get('emergencies', 0),
+                         request.resource.data))
+            || (resource.data.day != phDay() && countsUp(0, 0, request.resource.data)));
+      allow delete: if false;
+    }
+
+    // Phones blocked by leaders for fake reports: { code, by, at }. A blocked
+    // phone can't send reports or "Ligtas ako" from the app; it can still
+    // call or text the barangay, where its number shows.
+    match /blocked/{uid} {
+      allow read: if request.auth != null && (request.auth.uid == uid || isStaff());
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['code', 'by', 'at'])
+        && request.resource.data.code is string && request.resource.data.code.size() <= 10
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.at == request.time;
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    match /checkins/{checkinId} {
+      allow create: if request.auth != null
+        && notBlocked()
+        && request.resource.data.keys().hasOnly(['reporterUid', 'location', 'createdAt'])
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && validLocation(request.resource.data.location);
+      allow read: if request.auth != null
+        && (resource.data.reporterUid == request.auth.uid || isStaff());
+      allow update, delete: if false;
+    }
+
+    // Admins add staff and change roles or turn accounts off from the
+    // dashboard. Nobody can edit their own record (so an admin can't lock
+    // everyone out by demoting themselves), and nobody can delete.
+    // Barangay announcements and warnings on every resident's Home.
+    match /alerts/{alertId} {
+      allow read: if true;
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['level', 'message', 'active', 'createdAt', 'createdBy'])
+        && request.resource.data.level in ['info', 'warning', 'danger']
+        && request.resource.data.message is string
+        && request.resource.data.message.size() > 0
+        && request.resource.data.message.size() <= 300
+        && request.resource.data.active == true
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.createdBy == request.auth.uid;
+      // Ending an alert only: active -> false, with who and when.
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'endedAt', 'endedBy'])
+        && request.resource.data.active == false
+        && request.resource.data.endedAt == request.time
+        && request.resource.data.endedBy == request.auth.uid;
+      allow delete: if false;
+    }
+
+    // Activity log: written by staff for their own actions, read by
+    // leaders, never changed or deleted.
+    match /logs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isStaff()
+        && request.resource.data.keys().hasOnly(['action', 'byUid', 'byName', 'code', 'target', 'value', 'text', 'at'])
+        && request.resource.data.action in ['login', 'report.status', 'report.delete', 'report.encode',
+                                            'alert.post', 'alert.end', 'staff.add', 'staff.role',
+                                            'staff.off', 'staff.on', 'staff.delete',
+                                            'phone.block', 'phone.unblock']
+        && request.resource.data.byUid == request.auth.uid
+        && request.resource.data.byName is string && request.resource.data.byName.size() <= 100
+        && request.resource.data.at == request.time
+        && (!('text' in request.resource.data) || request.resource.data.text.size() <= 300);
+      allow update, delete: if false;
+    }
+
+    match /staff/{uid} {
+      allow read: if request.auth != null && (request.auth.uid == uid || isAdmin());
+      // Admins and the Kapitan manage Staff; only Super Admin touches the
+      // higher roles.
+      allow create: if isAdmin()
+        && uid != request.auth.uid
+        && validStaff(request.resource.data)
+        && canHandleRole(request.resource.data.role);
+      allow update: if isAdmin()
+        && uid != request.auth.uid
+        && validStaff(request.resource.data)
+        && canHandleRole(resource.data.role)
+        && canHandleRole(request.resource.data.role);
+      // New staff change their temporary password on first login, then
+      // clear this flag on their own record. Nothing else.
+      allow update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustChangePassword'])
+        && request.resource.data.mustChangePassword == false;
+      // Admins can remove someone else from the staff list. (Deleting the
+      // login itself needs the Firebase console or a Cloud Function.)
+      allow delete: if isAdmin() && uid != request.auth.uid
+        && canHandleRole(resource.data.role);
+    }
+
+    // Today's date in the Philippines (UTC+8) as a number, e.g. 20261109.
+    // Same as phDay() in src/services/reports.js.
+    function phDay() {
+      let t = request.time + duration.value(8, 'h');
+      return t.year() * 10000 + t.month() * 100 + t.day();
+    }
+
+    function limitDoc() {
+      return /databases/$(database)/documents/limits/$(request.auth.uid);
+    }
+
+    function lastReportDoc(d) {
+      return /databases/$(database)/documents/reports/$(d.lastReport);
+    }
+
+    // The new count must come with a new report from this phone in the same
+    // batch, and stay within the daily limits.
+    function validLimit(uid, d) {
+      return request.auth != null && request.auth.uid == uid
+        && d.keys().hasOnly(['day', 'complaints', 'emergencies', 'lastReport', 'updatedAt'])
+        && d.day == phDay()
+        && d.complaints is int && d.complaints <= 2
+        && d.emergencies is int && d.emergencies <= 5
+        && d.updatedAt == request.time
+        && d.lastReport is string
+        && !exists(lastReportDoc(d))
+        && existsAfter(lastReportDoc(d))
+        && getAfter(lastReportDoc(d)).data.reporterUid == uid;
+    }
+
+    // From counts (c complaints, e emergencies), exactly one goes up by one:
+    // the kind of the report saved in the same batch.
+    function countsUp(c, e, d) {
+      return (getAfter(lastReportDoc(d)).data.get('kind', 'emergency') == 'complaint'
+              && d.complaints == c + 1 && d.emergencies == e)
+          || (getAfter(lastReportDoc(d)).data.get('kind', 'emergency') != 'complaint'
+              && d.emergencies == e + 1 && d.complaints == c);
+    }
+
+    // A report from the app is accepted only if this phone's count for today
+    // goes up in the same batch (see /limits above).
+    function countedToday(reportId) {
+      return existsAfter(limitDoc())
+        && getAfter(limitDoc()).data.lastReport == reportId
+        && getAfter(limitDoc()).data.updatedAt == request.time;
+    }
+
+    function notBlocked() {
+      return !exists(/databases/$(database)/documents/blocked/$(request.auth.uid));
+    }
+
+    function validStaff(d) {
+      return d.keys().hasOnly(['name', 'email', 'role', 'active', 'mustChangePassword', 'updatedAt', 'updatedBy'])
+        && (!('mustChangePassword' in d) || d.mustChangePassword is bool)
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 100
+        && (!('email' in d) || (d.email is string && d.email.size() <= 200))
+        && d.role in ['staff', 'captain', 'admin', 'superadmin']
+        && d.active is bool
+        && d.updatedBy == request.auth.uid
+        && d.updatedAt == request.time;
+    }
+
+    function validLocation(loc) {
+      return loc == null
+        || (loc.keys().hasOnly(['lat', 'lng', 'accuracy'])
+            && loc.lat is number && loc.lng is number
+            && (!('accuracy' in loc) || loc.accuracy == null || loc.accuracy is number));
+    }
+
+    // Emergencies (no kind, or kind 'emergency') use the emergency types.
+    // Complaints (kind 'complaint', e.g. noise, videoke after 10 PM) use the
+    // complaint types and are always normal priority, so they never set off
+    // the dashboard alarm.
+    function validKindAndType(d) {
+      return (
+          (!('kind' in d) || d.kind == 'emergency')
+          && d.type in ['baha', 'sunog', 'naiipit', 'sugatan', 'guho', 'lindol', 'iba']
+          && d.priority in ['critical', 'high', 'normal']
+        ) || (
+          'kind' in d && d.kind == 'complaint'
+          && d.type in ['ingay', 'videoke', 'inuman', 'away', 'basura', 'harang', 'hayop', 'reklamo']
+          && d.priority == 'normal'
+        );
+    }
+
+    // Fields every report has, from the app or from staff.
+    function validReportBasics(d) {
+      return d.reporterUid == request.auth.uid
+        && d.createdAt == request.time
+        && d.code is string && d.code.size() <= 10
+        && validKindAndType(d)
+        && d.notes is string && d.notes.size() <= 500
+        && d.people is int && d.people >= 1 && d.people <= 500
+        && d.hasPhoto is bool
+        && validLocation(d.location);
+    }
+
+    // Sent by a resident from the app.
+    function validResidentReport(d) {
+      return d.keys().hasOnly(['code', 'kind', 'type', 'notes', 'people', 'location', 'hasPhoto',
+                               'priority', 'status', 'source', 'reporterUid', 'createdAt'])
+        && d.status == 'pending'
+        && d.source == 'app'
+        && validReportBasics(d);
+    }
+
+    // Encoded by staff from a radio call, phone call or walk-in.
+    function validStaffReport(d) {
+      return d.keys().hasOnly(['code', 'type', 'notes', 'people', 'location', 'hasPhoto',
+                               'priority', 'status', 'source', 'reporterUid', 'createdAt',
+                               'address', 'reporterName', 'contact'])
+        && d.status in ['pending', 'verified']
+        && d.source in ['radio', 'phone', 'walkin']
+        && d.address is string && d.address.size() <= 200
+        && d.reporterName is string && d.reporterName.size() <= 100
+        && d.contact is string && d.contact.size() <= 30
+        && validReportBasics(d);
+    }
+  }
+}
