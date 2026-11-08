@@ -73,7 +73,7 @@ service cloud.firestore {
     // Each phone's report count for today (Philippine time). The app saves
     // it together with every report, in one batch: up to 2 complaints and 5
     // emergencies a day (COMPLAINTS_PER_DAY, EMERGENCIES_PER_DAY in
-    // src/config.js). Past that, the app shows Call and Text instead.
+    // src/config.js). Past that, the app shows a notice instead.
     // Nobody can lower or delete the count, so the only way around it is a
     // new anonymous account (clearing the browser), which App Check slows down.
     match /limits/{uid} {
@@ -89,8 +89,8 @@ service cloud.firestore {
     }
 
     // Phones blocked by leaders for fake reports: { code, by, at }. A blocked
-    // phone can't send reports or "Ligtas ako" from the app; it can still
-    // call or text the barangay, where its number shows.
+    // phone can't send reports or "Ligtas ako" from the app; they can still
+    // phone the barangay themselves.
     match /blocked/{uid} {
       allow read: if request.auth != null && (request.auth.uid == uid || isStaff());
       allow create: if isAdmin()

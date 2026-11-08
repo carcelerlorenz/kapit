@@ -85,7 +85,7 @@ export function watchBlocked(onChange, onError) {
 }
 
 // Admin, Kapitan, Super Admin (firestore.rules): stop a phone from sending
-// reports from the app. It can still call or text the barangay.
+// reports from the app. They can still phone the barangay themselves.
 export function blockPhone(uid, code) {
   return setDoc(doc(db, 'blocked', uid), { code, by: auth.currentUser.uid, at: serverTimestamp() })
 }

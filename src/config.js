@@ -26,8 +26,8 @@ export const REPORT_TYPES = [
 // Reports a phone can send from the app per day (Philippine time, resets at
 // midnight). Enforced in firestore.rules too (`limits` collection); change
 // both together. The emergency limit is set high so only someone spamming
-// reaches it, and even then the app shows Call and Text (their real number)
-// instead, so a real emergency still gets through. Staff also see how many
+// reaches it; past it the app shows a notice instead of sending (they can
+// still phone the barangay themselves). Staff also see how many
 // reports each phone sent (dashboard "Phone K7F2") and can block a phone.
 export const COMPLAINTS_PER_DAY = 2
 export const EMERGENCIES_PER_DAY = 5

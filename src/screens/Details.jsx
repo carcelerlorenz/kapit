@@ -4,7 +4,7 @@ import { AUTO_SEND_SECONDS, BARANGAY, COMPLAINTS_PER_DAY, EMERGENCIES_PER_DAY } 
 import { buildSmsBody, reportsLeftToday, saveReport } from '../services/reports'
 import SafetyNet from '../components/SafetyNet'
 import MediaPreview from '../components/MediaPreview'
-import { Camera, Check, FileText, House, Mail, MapPin, Phone, Send, TriangleAlert, X } from 'lucide-react'
+import { Camera, Check, FileText, House, Mail, MapPin, Send, TriangleAlert, X } from 'lucide-react'
 import TopBar from '../components/TopBar'
 import TypeIcon from '../components/TypeIcon'
 import { TYPE_COLORS } from '../components/typeIcons'
@@ -16,8 +16,8 @@ const ROUGH_ACCURACY_M = 100 // farther than this, ask them to describe the plac
 
 // kind 'emergency': auto-sends after a countdown, up to EMERGENCIES_PER_DAY a day.
 // kind 'complaint' (reklamo): never auto-sends, and only COMPLAINTS_PER_DAY a day.
-// Over the limit, or from a phone blocked by staff, it shows Call and Text
-// instead, so a real emergency still reaches the barangay.
+// Over the limit, or from a phone blocked by staff, it shows only a notice and
+// a Home button.
 export default function Details({ kind = 'emergency', type, onBack, onHome, onSent }) {
   const t = useT()
   const isComplaint = kind === 'complaint'
@@ -42,6 +42,7 @@ export default function Details({ kind = 'emergency', type, onBack, onHome, onSe
   // exact while the resident adds details. It stops once the report is sent
   // or they leave this screen. No tracking after that.
   useEffect(() => {
+    if (stopped) return // can't send, so don't read the location
     if (!navigator.geolocation) {
       setLocState('fail')
       return
@@ -68,7 +69,7 @@ export default function Details({ kind = 'emergency', type, onBack, onHome, onSe
       navigator.geolocation.clearWatch(watchId)
       clearTimeout(giveUp)
     }
-  }, [])
+  }, [stopped])
 
   // Start signing in to Firebase now so sending is faster.
   useEffect(() => {
@@ -125,6 +126,37 @@ export default function Details({ kind = 'emergency', type, onBack, onHome, onSe
   })
 
   const restartCountdown = () => setSecondsLeft(AUTO_SEND_SECONDS)
+
+  // Can't send from the app: show why, and a way back home. Nothing else.
+  if (stopped) {
+    const message =
+      stopped === 'complaintLimit'
+        ? t('complaintLimit', { n: COMPLAINTS_PER_DAY })
+        : stopped === 'blocked'
+          ? t('phoneBlocked')
+          : t('emergencyLimit', { n: EMERGENCIES_PER_DAY })
+    return (
+      <>
+        <TopBar onBack={onBack} />
+        <section className="screen stopped-screen">
+          <div className="chosen-type">
+            <span className="type-icon colored" style={{ '--c': TYPE_COLORS[type] }}>
+              <TypeIcon type={type} size={30} />
+            </span>
+            <h2 className="title">{t(`type.${type}`)}</h2>
+          </div>
+          <p className="banner warn" role="alert">
+            <span className="banner-icon" aria-hidden="true"><TriangleAlert size={20} strokeWidth={2.5} /></span>
+            {message}
+          </p>
+          <button className="big-btn" onClick={onHome}>
+            <span className="btn-icon" aria-hidden="true"><House size={22} /></span>
+            {t('home')}
+          </button>
+        </section>
+      </>
+    )
+  }
 
   const smsLink = `sms:${BARANGAY.smsNumber}?body=${encodeURIComponent(
     buildSmsBody({ kind, type, location }),
@@ -230,32 +262,7 @@ export default function Details({ kind = 'emergency', type, onBack, onHome, onSe
 
       <div className="send-bar">
         <div className="send-bar-inner">
-          {stopped === 'complaintLimit' ? (
-            <>
-              <p className="banner warn" role="alert">
-                <span className="banner-icon" aria-hidden="true"><TriangleAlert size={20} strokeWidth={2.5} /></span>
-                {t('complaintLimit', { n: COMPLAINTS_PER_DAY })}
-              </p>
-              <button className="big-btn" onClick={onHome}>
-                <span className="btn-icon" aria-hidden="true"><House size={22} /></span>
-                {t('home')}
-              </button>
-            </>
-          ) : stopped ? (
-            <>
-              <p className="banner warn" role="alert">
-                <span className="banner-icon" aria-hidden="true"><TriangleAlert size={20} strokeWidth={2.5} /></span>
-                {stopped === 'blocked' ? t('phoneBlocked') : t('emergencyLimit', { n: EMERGENCIES_PER_DAY })}
-              </p>
-              <a className="send-btn" href={`tel:${BARANGAY.hotline}`}>
-                <Phone size={28} aria-hidden="true" /> {t('callBarangay')}
-              </a>
-              <a className="big-btn" href={smsLink}>
-                <span className="btn-icon" aria-hidden="true"><Mail size={22} /></span>
-                {t('sendSms')}
-              </a>
-            </>
-          ) : online ? (
+          {online ? (
             <>
               {!sending && !isComplaint && (
                 <div className="countdown" aria-hidden="true">

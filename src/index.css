@@ -567,3 +567,6 @@ button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visib
 @media (min-width: 1024px) {
   .hero { overflow: hidden; }
 }
+
+/* Details screen when this phone can't send (limit reached or blocked) */
+.stopped-screen { max-width: 640px; margin: 0 auto; }

@@ -106,7 +106,7 @@ async function sendToFirestore(report) {
   }
 
   // Phones blocked by barangay staff for fake reports can't send from the
-  // app; they're shown Call and Text instead (firestore.rules /blocked).
+  // app; they're shown a notice instead (firestore.rules /blocked).
   const limitRef = doc(db, 'limits', user.uid)
   const [limitSnap, blockedSnap] = await Promise.all([getDoc(limitRef), getDoc(doc(db, 'blocked', user.uid))])
   if (blockedSnap.exists()) throw new Stopped('blocked')
@@ -152,7 +152,7 @@ async function sendToFirestore(report) {
 // kind is 'emergency' or 'complaint' (reklamo); complaints are always normal priority.
 // A report over today's limit, or from a blocked phone, isn't sent or saved:
 // it comes back with `stopped` set to 'complaintLimit', 'emergencyLimit' or
-// 'blocked', and the app shows Call and Text instead.
+// 'blocked', and the app shows a notice instead.
 export async function saveReport({ kind = 'emergency', type, notes, people, location, photo }) {
   const report = {
     id: String(Date.now()).slice(-5),
