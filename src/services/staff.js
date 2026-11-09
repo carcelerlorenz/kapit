@@ -96,8 +96,15 @@ export function unblockPhone(uid) {
 }
 
 // Super Admin only (firestore.rules): remove a fake, spam or test report.
-export function deleteReport(docId) {
-  return deleteDoc(doc(db, 'reports', docId))
+export async function deleteReport(docId) {
+  await deleteDoc(doc(db, 'reports', docId))
+  await deleteDoc(doc(db, 'photos', docId)).catch(() => {}) // its photo, if any
+}
+
+// The photo a resident sent with a report (a JPEG data URL), or null.
+export async function getReportPhoto(docId) {
+  const snap = await getDoc(doc(db, 'photos', docId))
+  return snap.exists() ? snap.data().data : null
 }
 
 // report: the full report, when known. Verifying an emergency sent from the

@@ -333,7 +333,6 @@ ul.staff-role-help { list-style: none; padding: 0; display: flex; flex-direction
   .dash-list { min-height: 0; height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: 2px 6px 12px 2px; scrollbar-width: thin; }
 }
 
-.dash-actions .push-right { margin-left: auto; }
 
 /* Pop-up panels (encode, alerts, staff) */
 .dash-modal-backdrop {
@@ -418,3 +417,48 @@ ul.staff-role-help { list-style: none; padding: 0; display: flex; flex-direction
   .dash-toolbar .export { margin-left: 0; }
   .dash-tabs { border-left: none; border-right: none; border-radius: 0; }
 }
+
+/* Report card: status actions in one row; Block phone and Delete in a "⋯" menu
+   at the top right of the card. */
+.dash-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dash-more { position: relative; flex: none; }
+.dash-more-btn {
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer;
+}
+.dash-more-btn:hover, .dash-more-btn[aria-expanded='true'] { border-color: var(--line); background: var(--surface-2); color: var(--text); }
+.dash-menu {
+  position: absolute; top: calc(100% + 4px); right: 0; z-index: 30; min-width: 190px; padding: 4px;
+  display: flex; flex-direction: column; gap: 2px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow);
+}
+.dash-menu button {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px;
+  border: none; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 14px; font-weight: 500;
+  text-align: left; cursor: pointer;
+}
+.dash-menu button:hover, .dash-menu button:focus-visible { background: var(--surface-2); }
+.dash-menu button.danger { color: var(--red); }
+.dash-menu button.danger:hover { background: var(--red-soft); }
+
+/* Resident's photo on a report card; tap to see it bigger */
+.dash-photo { display: block; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); overflow: hidden; cursor: zoom-in; max-width: 100%; }
+.dash-photo img { display: block; max-width: 100%; max-height: 260px; object-fit: contain; }
+.dash-photo-big { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
+.dash-photo-big img { display: block; max-width: 100%; max-height: 75vh; margin: 0 auto; object-fit: contain; border-radius: 8px; }
+
+/* Photo: hide / bigger buttons under it; big view with zoom and drag */
+.dash-photo-wrap { display: flex; flex-direction: column; gap: 6px; }
+.dash-photo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dash-photo-bar .dash-muted { font-size: 13px; margin-right: auto; }
+.dash-photo-bar .dash-btn { min-height: 30px; padding: 4px 10px; font-size: 13px; }
+.dash-zoom { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dash-zoom-level { min-width: 48px; text-align: center; font-size: 14px; font-weight: 600; color: var(--muted); }
+.dash-photo-stage {
+  max-height: 70vh; overflow: auto; border-radius: 8px; background: #1b1b1f;
+  cursor: zoom-in; touch-action: pan-x pan-y; user-select: none;
+}
+.dash-photo-stage.zoomed { cursor: grab; }
+.dash-photo-stage.zoomed:active { cursor: grabbing; }
+.dash-photo-stage img { display: block; max-width: none; max-height: none; margin: 0; border-radius: 0; height: auto; }
+.dash-photo-big .dash-muted { margin: 0; font-size: 13px; }

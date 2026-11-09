@@ -32,17 +32,38 @@ const KINDS = ['all', 'emergency', 'complaint']
 const ALARM_REPEAT_MS = 4500
 const UNDO_MS = 8000
 
+// Like useState, but kept for this browser tab (sessionStorage), so a refresh
+// keeps the chosen tabs, filters and report instead of starting over.
+function useTabState(key, initial) {
+  const [value, setValue] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem(`kapit.dash.${key}`)
+      return saved === null ? initial : JSON.parse(saved)
+    } catch {
+      return initial
+    }
+  })
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(`kapit.dash.${key}`, JSON.stringify(value))
+    } catch {
+      // Not kept; a refresh just starts from the defaults.
+    }
+  }, [key, value])
+  return [value, setValue]
+}
+
 export default function Dashboard({ user, profile }) {
   const t = useT()
   const [reports, setReports] = useState(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const [checkins, setCheckins] = useState([])
   const [blocked, setBlocked] = useState(() => new Set()) // reporterUids of blocked phones
-  const [showSafe, setShowSafe] = useState(false)
-  const [filter, setFilter] = useState('open')
-  const [kindFilter, setKindFilter] = useState('all') // all | emergency | complaint
-  const [phoneFilter, setPhoneFilter] = useState(null) // reporterUid: only this phone's reports
-  const [selected, setSelected] = useState(null)
+  const [showSafe, setShowSafe] = useTabState('showSafe', false)
+  const [filter, setFilter] = useTabState('filter', 'open')
+  const [kindFilter, setKindFilter] = useTabState('kind', 'all') // all | emergency | complaint
+  const [phoneFilter, setPhoneFilter] = useTabState('phone', null) // reporterUid: only this phone's reports
+  const [selected, setSelected] = useTabState('selected', null)
   const [encoding, setEncoding] = useState(false)
   const [managingStaff, setManagingStaff] = useState(false)
   const [managingAlerts, setManagingAlerts] = useState(false)
@@ -137,7 +158,7 @@ export default function Dashboard({ user, profile }) {
       // Seeing a critical report counts as noticing it: stop its alarm.
       setAlarms((a) => a.filter((id) => id !== docId))
     },
-    [dismissToast],
+    [dismissToast, setFilter, setKindFilter, setPhoneFilter, setSelected],
   )
 
   // The Undo bar disappears after a few seconds.
@@ -183,12 +204,16 @@ export default function Dashboard({ user, profile }) {
     return list.filter((r) => r.status === filter)
   }, [reports, filter, kindFilter, phoneFilter])
 
+  // The map shows only reports still being handled (Pending, Verified,
+  // Dispatched), whatever the tab: once resolved or rejected, the dot goes.
+  const onMap = useMemo(() => visible.filter((r) => OPEN.includes(r.status)), [visible])
+
   // Show everything one phone sent, including rejected and resolved reports.
   const showPhone = useCallback((uid) => {
     setPhoneFilter(uid)
     setKindFilter('all')
     setFilter('all')
-  }, [])
+  }, [setFilter, setKindFilter, setPhoneFilter])
 
   // Sound stays on after a refresh or a new login. Browsers only start it
   // after a tap, so the first tap anywhere on the page unlocks it.
@@ -357,7 +382,7 @@ export default function Dashboard({ user, profile }) {
         <section className="dash-map-wrap">
           <SafetyNet fallback={<p className="dash-warn">{t('dash.mapFailed')}</p>}>
             <DashboardMap
-              reports={visible}
+              reports={onMap}
               checkins={showSafe ? checkins : []}
               selected={selected}
               onSelect={setSelected}

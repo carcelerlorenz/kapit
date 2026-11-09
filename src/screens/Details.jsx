@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useT } from '../i18n'
 import { AUTO_SEND_SECONDS, BARANGAY, COMPLAINTS_PER_DAY, EMERGENCIES_PER_DAY } from '../config'
-import { buildSmsBody, reportsLeftToday, saveReport } from '../services/reports'
+import { buildSmsBody, reportsLeftToday, saveReport, smsHref } from '../services/reports'
 import SafetyNet from '../components/SafetyNet'
 import MediaPreview from '../components/MediaPreview'
-import { Camera, Check, FileText, House, Mail, MapPin, Send, TriangleAlert, X } from 'lucide-react'
+import { Camera, Check, FileText, House, Mail, MapPin, Phone, RotateCw, Send, TriangleAlert, X } from 'lucide-react'
 import TopBar from '../components/TopBar'
 import TypeIcon from '../components/TypeIcon'
 import { TYPE_COLORS } from '../components/typeIcons'
@@ -12,6 +12,7 @@ import { TYPE_COLORS } from '../components/typeIcons'
 const LocationMap = lazy(() => import('../components/LocationMap'))
 
 const LOCATE_TIMEOUT_MS = 15000
+const WAIT_FOR_GPS_MS = 10000 // tapping Send while still locating waits this long at most
 const ROUGH_ACCURACY_M = 100 // farther than this, ask them to describe the place
 
 // kind 'emergency': auto-sends after a countdown, up to EMERGENCIES_PER_DAY a day.
@@ -23,6 +24,13 @@ export default function Details({ kind = 'emergency', type, onBack, onHome, onSe
   const isComplaint = kind === 'complaint'
   const [location, setLocation] = useState(null)
   const [locState, setLocState] = useState('locating') // locating | ok | fail
+  const [waitingGps, setWaitingGps] = useState(false)
+  const [gpsTry, setGpsTry] = useState(0) // "Subukan ulit" starts the GPS again
+  // Latest values for send(), which may wait for the GPS.
+  const latest = useRef({ location: null, locState: 'locating' })
+  useEffect(() => {
+    latest.current = { location, locState }
+  }, [location, locState])
   const [media, setMedia] = useState(null) // photo or video File
   const [notes, setNotes] = useState('')
   const people = 1 // no longer asked; kept for the report format
@@ -70,7 +78,7 @@ export default function Details({ kind = 'emergency', type, onBack, onHome, onSe
       navigator.geolocation.clearWatch(watchId)
       clearTimeout(giveUp)
     }
-  }, [stopped])
+  }, [stopped, gpsTry])
 
   // Start signing in to Firebase now so sending is faster.
   useEffect(() => {
@@ -101,7 +109,17 @@ export default function Details({ kind = 'emergency', type, onBack, onHome, onSe
   const send = async () => {
     if (sending) return
     setSending(true)
-    const saved = await saveReport({ kind, type, notes, people, location, photo: media })
+    // Still looking for the location: give the GPS a few more seconds, since
+    // staff can't find a report without it.
+    if (!latest.current.location && latest.current.locState === 'locating') {
+      setWaitingGps(true)
+      const start = Date.now()
+      while (!latest.current.location && latest.current.locState === 'locating' && Date.now() - start < WAIT_FOR_GPS_MS) {
+        await new Promise((resolve) => setTimeout(resolve, 250))
+      }
+      setWaitingGps(false)
+    }
+    const saved = await saveReport({ kind, type, notes, people, location: latest.current.location, photo: media })
     if (saved.stopped) {
       setSending(false)
       setStopped(saved.stopped)
@@ -116,7 +134,7 @@ export default function Details({ kind = 'emergency', type, onBack, onHome, onSe
   // keystroke starts it over, so it never sends while they're still adding
   // details, but it always sends on its own once they stop.
   useEffect(() => {
-    if (isComplaint || sending || stopped || !online || away) return
+    if (isComplaint || sending || stopped || away) return
     if (secondsLeft === 0) {
       if (locState === 'locating') return // wait for the location (max 15s)
       send()
@@ -159,9 +177,7 @@ export default function Details({ kind = 'emergency', type, onBack, onHome, onSe
     )
   }
 
-  const smsLink = `sms:${BARANGAY.smsNumber}?body=${encodeURIComponent(
-    buildSmsBody({ kind, type, location }),
-  )}`
+  const smsLink = smsHref(buildSmsBody({ kind, type, location, notes }))
 
   return (
     <>
@@ -184,8 +200,25 @@ export default function Details({ kind = 'emergency', type, onBack, onHome, onSe
               {locState === 'ok' && !roughLocation && <Check size={22} strokeWidth={3} aria-hidden="true" />}
               {(roughLocation || (locState === 'fail' && !location)) && <TriangleAlert size={22} aria-hidden="true" />}
               {locState === 'ok' && (roughLocation ? t('locationRough') : t('locationOk'))}
-              {locState === 'fail' && !location && t('locationFail')}
+              {locState === 'fail' && !location && t('locationOff')}
             </p>
+            {/* No GPS: show how to turn Location on, and try again. */}
+            {locState === 'fail' && !location && (
+              <div className="loc-help">
+                <p>{t('locationOffHelp')}</p>
+                <button
+                  className="big-btn"
+                  onClick={() => {
+                    restartCountdown()
+                    setLocState('locating')
+                    setGpsTry((n) => n + 1)
+                  }}
+                >
+                  <span className="btn-icon" aria-hidden="true"><RotateCw size={22} /></span>
+                  {t('locationRetry')}
+                </button>
+              </div>
+            )}
             {location && (
               <>
                 <SafetyNet>
@@ -272,7 +305,7 @@ export default function Details({ kind = 'emergency', type, onBack, onHome, onSe
               )}
               <button className="send-btn" onClick={send} disabled={sending}>
                 {!sending && <Send size={28} strokeWidth={2.5} aria-hidden="true" />}
-                {sending ? t('sending') : isComplaint ? t('complaintSend') : t('send')}
+                {waitingGps ? t('locating') : sending ? t('sending') : isComplaint ? t('complaintSend') : t('send')}
               </button>
               <p className="send-note" aria-live="polite">
                 {sending ? '' : isComplaint ? t('complaintAnon') : t('autoSend', { s: secondsLeft })}
@@ -280,10 +313,31 @@ export default function Details({ kind = 'emergency', type, onBack, onHome, onSe
             </>
           ) : (
             <>
-              <p className="send-note">{t('offline')}</p>
-              <a className="send-btn" href={smsLink}>
-                <Mail size={28} aria-hidden="true" /> {t('sendSms')}
-              </a>
+              {/* No internet. Emergencies: call or text; either one (or the
+                  countdown) also saves the report, which goes to the barangay
+                  by itself once the internet is back. Complaints just wait. */}
+              {isComplaint ? (
+                <>
+                  <p className="send-note">{t('offlineComplaint')}</p>
+                  <button className="send-btn" onClick={send} disabled={sending}>
+                    <Send size={28} strokeWidth={2.5} aria-hidden="true" /> {t('complaintSend')}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="send-note">{t('offlineChoices')}</p>
+                  <a className="send-btn" href={`tel:${BARANGAY.hotline}`} onClick={() => send()}>
+                    <Phone size={28} aria-hidden="true" /> {t('callNumber', { number: BARANGAY.hotline })}
+                  </a>
+                  <a className="big-btn" href={smsLink} onClick={() => send()}>
+                    <span className="btn-icon" aria-hidden="true"><Mail size={22} /></span>
+                    {t('textLocation')}
+                  </a>
+                  {BARANGAY.hotline !== '911' && (
+                    <a className="link-btn" href="tel:911" onClick={() => send()}>{t('callNumber', { number: '911' })}</a>
+                  )}
+                </>
+              )}
             </>
           )}
         </div>

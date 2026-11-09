@@ -1,7 +1,10 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import { LangContext, useT } from '../i18n'
-import { Ban, Camera, Check, CircleCheck, House, MapPin, Smartphone, Truck, TriangleAlert, Undo2, User, Users, X, Trash2 } from 'lucide-react'
+import {
+  Ban, Check, CircleCheck, Ellipsis, House, MapPin, Smartphone, Truck, TriangleAlert, Undo2, User, Users, X, Trash2,
+} from 'lucide-react'
 import TypeIcon from '../components/TypeIcon'
+import ReportPhoto from './ReportPhoto'
 import { blockPhone, deleteReport, setReportStatus, unblockPhone } from '../services/staff'
 import { logAction } from '../services/logs'
 import { clock, timeAgo } from './time'
@@ -35,10 +38,28 @@ export default function ReportCard({
   const ref = useRef(null)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false) // the "⋯" menu: Block phone, Delete
+  const menuRef = useRef(null)
+  const hasMenu = Boolean((phone && canBlock) || canDelete)
 
   useEffect(() => {
     if (selected) ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [selected])
+
+  // Close the menu on a click elsewhere or Escape.
+  useEffect(() => {
+    if (!menuOpen) return
+    const outside = (e) => {
+      if (!menuRef.current?.contains(e.target)) setMenuOpen(false)
+    }
+    const escape = (e) => e.key === 'Escape' && setMenuOpen(false)
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [menuOpen])
 
   const change = async (status) => {
     if (status === 'rejected' && !window.confirm(t('dash.confirmReject'))) return
@@ -104,6 +125,50 @@ export default function ReportCard({
           <span className={`dash-badge p-${report.priority}`}>{t(`priority.${report.priority}`)}</span>
         )}
         <span className={`dash-badge s-${report.status}`}>{t(`dash.status.${report.status}`)}</span>
+        {/* Rarely used, so kept out of the way: Block phone and Delete */}
+        {hasMenu && (
+          <div className="dash-more" ref={menuRef} onClick={(e) => e.stopPropagation()}>
+            <button
+              className="dash-more-btn"
+              aria-label={t('dash.more')}
+              title={t('dash.more')}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              disabled={busy}
+              onClick={() => setMenuOpen((v) => !v)}
+            >
+              <Ellipsis size={20} aria-hidden="true" />
+            </button>
+            {menuOpen && (
+              <div className="dash-menu" role="menu">
+                {phone && canBlock && (
+                  <button
+                    role="menuitem"
+                    className={blocked ? '' : 'danger'}
+                    onClick={() => {
+                      setMenuOpen(false)
+                      toggleBlock()
+                    }}
+                  >
+                    <Ban size={16} aria-hidden="true" /> {t(blocked ? 'dash.unblock' : 'dash.block')}
+                  </button>
+                )}
+                {canDelete && (
+                  <button
+                    role="menuitem"
+                    className="danger"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      remove()
+                    }}
+                  >
+                    <Trash2 size={16} aria-hidden="true" /> {t('dash.deleteReport')}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <p className="dash-muted">
@@ -155,9 +220,13 @@ export default function ReportCard({
           {loc.accuracy ? ` (±${loc.accuracy} m)` : ''}
         </p>
       ) : (
-        !report.address && <p className="dash-warn">{t('dash.noLocation')}</p>
+        !report.address && (
+          <p className="dash-warn">
+            {t('dash.noLocation')}
+          </p>
+        )
       )}
-      {report.hasPhoto && <p className="dash-muted dash-line"><Camera size={18} aria-hidden="true" /> {t('dash.photoNotUploaded')}</p>}
+      {report.hasPhoto && <ReportPhoto docId={report.docId} />}
 
       <div className="dash-actions">
         {(ACTIONS[report.status] ?? []).map(([next, label, style, icon]) => {
@@ -176,30 +245,6 @@ export default function ReportCard({
             </button>
           )
         })}
-        {phone && canBlock && (
-          <button
-            className={`dash-btn ${blocked ? '' : 'danger'} push-right`}
-            disabled={busy}
-            onClick={(e) => {
-              e.stopPropagation()
-              toggleBlock()
-            }}
-          >
-            <Ban size={16} aria-hidden="true" /> {t(blocked ? 'dash.unblock' : 'dash.block')}
-          </button>
-        )}
-        {canDelete && (
-          <button
-            className={`dash-btn danger ${phone && canBlock ? '' : 'push-right'}`}
-            disabled={busy}
-            onClick={(e) => {
-              e.stopPropagation()
-              remove()
-            }}
-          >
-            <Trash2 size={16} aria-hidden="true" /> {t('dash.deleteReport')}
-          </button>
-        )}
       </div>
       {failed && <p className="dash-error" role="alert">{t('dash.updateFailed')}</p>}
     </article>

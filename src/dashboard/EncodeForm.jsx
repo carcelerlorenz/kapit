@@ -12,7 +12,7 @@ export default function EncodeForm({ onDone }) {
     source: 'radio',
     address: '',
     notes: '',
-    people: 1,
+    people: 1, // no longer asked (like the resident app); kept for the report format
     reporterName: '',
     contact: '',
   })
@@ -83,17 +83,6 @@ export default function EncodeForm({ onDone }) {
       <label className="dash-field">
         <span>{t('dash.notes')}</span>
         <textarea rows="2" maxLength={500} value={form.notes} onChange={(e) => set('notes')(e.target.value)} />
-      </label>
-      <label className="dash-field narrow">
-        <span>{t('dash.peopleLabel')}</span>
-        <input
-          type="number"
-          min="1"
-          max="500"
-          required
-          value={form.people}
-          onChange={(e) => set('people')(Math.max(1, Math.min(500, Number(e.target.value) || 1)))}
-        />
       </label>
       <div className="dash-row">
         <label className="dash-field">

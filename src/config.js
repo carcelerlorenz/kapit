@@ -2,12 +2,20 @@
 // before launch.
 export const BARANGAY = {
   name: 'Barangay NBBS Dagat-Dagatan',
-  hotline: '09XXXXXXXXX', // TODO: barangay hotline (for "Tumawag sa barangay")
-  smsNumber: '09XXXXXXXXX', // TODO: number that receives SMS fallback reports
+  // Called when there's no internet. 911 until the barangay hotline is known.
+  hotline: '911', // TODO: barangay hotline
+  // Receives text reports. Empty: Messages opens with the text ready and the
+  // resident picks who to send it to (a neighbor, family, a barangay official).
+  smsNumber: '', // TODO: barangay number for text reports
   puroks: ['Purok 1', 'Purok 2', 'Purok 3', 'Purok 4', 'Purok 5'], // TODO: real list
 }
 
 // How long the Emergency button must be held, and the auto-send countdown.
+// Testing period: shows "Pagsubok pa lang ito" on Home, since the hotline and
+// SMS numbers above are still placeholders. Set to false at the official
+// launch (and remove the robots "noindex" line in index.html).
+export const TEST_VERSION = true
+
 export const HOLD_MS = 1000
 export const AUTO_SEND_SECONDS = 60
 

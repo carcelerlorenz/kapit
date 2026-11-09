@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/inter'
 import './index.css'
 import App from './App.jsx'
+import './install.js' // catch Chrome's "can install" event from the start
 
 // The BDRRMC dashboard lives at /dashboard and is loaded only there, so the
 // resident app stays small and fast.

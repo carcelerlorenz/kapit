@@ -1,9 +1,9 @@
 import { lazy, Suspense, useContext, useEffect, useState } from 'react'
 import { LangContext, localeOf, useT } from '../i18n'
 import { BARANGAY } from '../config'
-import { buildSmsBody, watchReportStatus } from '../services/reports'
+import { buildSmsBody, smsHref, watchReportStatus } from '../services/reports'
 import MediaPreview from '../components/MediaPreview'
-import { Check, House, Mail, MapPin, TriangleAlert } from 'lucide-react'
+import { Check, House, Mail, MapPin, Phone, TriangleAlert } from 'lucide-react'
 import SafetyNet from '../components/SafetyNet'
 import TopBar from '../components/TopBar'
 import { statusLabel } from './statusLabel'
@@ -17,21 +17,30 @@ export default function Sent({ report, onHome }) {
   const { lang } = useContext(LangContext)
   const [status, setStatus] = useState(report.status)
   const [live, setLive] = useState(false)
+  // Set when a report saved on the phone goes out later by itself.
+  const [docId, setDocId] = useState(report.docId ?? null)
+
+  useEffect(() => {
+    if (docId || !report.plannedId) return
+    const onSent = (e) => e.detail.plannedId === report.plannedId && setDocId(e.detail.docId)
+    window.addEventListener('kapit:sent', onSent)
+    return () => window.removeEventListener('kapit:sent', onSent)
+  }, [docId, report.plannedId])
 
   // Follow the report in Firestore so the steps update as the barangay acts.
   useEffect(() => {
-    if (!report.docId) return
-    return watchReportStatus(report.docId, (next) => {
+    if (!docId) return
+    return watchReportStatus(docId, (next) => {
       setStatus(next)
       setLive(true)
     })
-  }, [report.docId])
+  }, [docId])
 
   useEffect(() => {
     if (status !== report.status) navigator.vibrate?.([150, 100, 150])
   }, [status, report.status])
 
-  const failed = report.synced === false
+  const failed = report.synced === false && !docId
   const isComplaint = report.kind === 'complaint'
   const stepLabel = (step) => statusLabel(t, report, step)
   const current = STEPS.indexOf(status)
@@ -62,13 +71,14 @@ export default function Sent({ report, onHome }) {
               <>
                 <p className="banner warn" role="alert">
                   <span className="banner-icon" aria-hidden="true"><TriangleAlert size={20} strokeWidth={2.5} /></span>
-                  {t('notSynced')}
+                  {t('notSyncedLater')}
                 </p>
-                <a
-                  className="send-btn"
-                  href={`sms:${BARANGAY.smsNumber}?body=${encodeURIComponent(buildSmsBody(report))}`}
-                >
-                  <Mail size={28} aria-hidden="true" /> {t('sendSms')}
+                <a className="send-btn" href={`tel:${BARANGAY.hotline}`}>
+                  <Phone size={28} aria-hidden="true" /> {t('callNumber', { number: BARANGAY.hotline })}
+                </a>
+                <a className="big-btn" href={smsHref(buildSmsBody(report))}>
+                  <span className="btn-icon" aria-hidden="true"><Mail size={22} /></span>
+                  {t('textLocation')}
                 </a>
               </>
             )}

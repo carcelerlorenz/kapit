@@ -116,6 +116,28 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // The photo sent with a report, as a small JPEG data URL (Storage needs
+    // the Blaze plan). Only the report's own phone adds it, once, to a report
+    // marked hasPhoto; staff and that phone can see it; Super Admin removes it
+    // together with the report.
+    match /photos/{reportId} {
+      allow create: if request.auth != null
+        && notBlocked()
+        && request.resource.data.keys().hasOnly(['reporterUid', 'data', 'createdAt'])
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.data is string
+        && request.resource.data.data.size() <= 700000
+        && request.resource.data.data.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+')
+        && exists(/databases/$(database)/documents/reports/$(reportId))
+        && get(/databases/$(database)/documents/reports/$(reportId)).data.reporterUid == request.auth.uid
+        && get(/databases/$(database)/documents/reports/$(reportId)).data.hasPhoto == true;
+      allow read: if request.auth != null
+        && (resource.data.reporterUid == request.auth.uid || isStaff());
+      allow update: if false;
+      allow delete: if isSuperAdmin();
+    }
+
     match /checkins/{checkinId} {
       allow create: if request.auth != null
         && notBlocked()

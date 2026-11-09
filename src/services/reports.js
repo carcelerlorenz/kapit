@@ -1,4 +1,5 @@
-import { COMPLAINTS_PER_DAY, EMERGENCIES_PER_DAY, REPORT_TYPES } from '../config'
+import { BARANGAY, COMPLAINTS_PER_DAY, EMERGENCIES_PER_DAY, REPORT_TYPES } from '../config'
+import tl from '../i18n/tl.json'
 
 // Report storage. Reports go to Firestore (`reports` collection). A copy is
 // also kept on this phone so the resident can still see it if sending failed.
@@ -105,6 +106,13 @@ async function sendToFirestore(report) {
     createdAt: serverTimestamp(),
   }
 
+  // Resending a report that may have arrived after all (the first try timed
+  // out while the write still went through): if it's there, we're done.
+  if (report.plannedId) {
+    const existing = await getDoc(doc(db, 'reports', report.plannedId)).catch(() => null)
+    if (existing?.exists()) return report.plannedId
+  }
+
   // Phones blocked by barangay staff for fake reports can't send from the
   // app; they're shown a notice instead (firestore.rules /blocked).
   const limitRef = doc(db, 'limits', user.uid)
@@ -130,7 +138,7 @@ async function sendToFirestore(report) {
       continue
     }
     counts[field]++
-    const ref = doc(collection(db, 'reports'))
+    const ref = report.plannedId ? doc(db, 'reports', report.plannedId) : doc(collection(db, 'reports'))
     const batch = writeBatch(db)
     batch.set(ref, data)
     batch.set(limitRef, { day, ...counts, lastReport: ref.id, updatedAt: serverTimestamp() })
@@ -146,6 +154,50 @@ async function sendToFirestore(report) {
   throw lastError ?? new Stopped(limitReason(report.kind))
 }
 
+// Photos go to Firestore `photos/{reportId}` (Storage needs the Blaze plan):
+// shrunk to a JPEG data URL under Firestore's 1 MB document limit, sent after
+// the report so the emergency itself is never slowed down. Staff load it only
+// when they tap "Tingnan ang litrato". Videos are still not uploaded.
+const PHOTO_MAX_CHARS = 600000
+
+async function shrinkPhoto(file) {
+  if (!file?.type?.startsWith('image/')) return null
+  let bitmap
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
+  } catch {
+    return null // a format this browser can't read
+  }
+  try {
+    for (const side of [1280, 960, 720]) {
+      const scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height))
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.round(bitmap.width * scale)
+      canvas.height = Math.round(bitmap.height * scale)
+      canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+      for (const quality of [0.75, 0.6, 0.45]) {
+        const url = canvas.toDataURL('image/jpeg', quality)
+        if (url.length <= PHOTO_MAX_CHARS) return url
+      }
+    }
+    return null
+  } finally {
+    bitmap.close?.()
+  }
+}
+
+async function sendPhoto(docId, file) {
+  const data = await shrinkPhoto(file)
+  if (!data) return
+  const { db, ensureSignedIn } = await import('./firebase')
+  const { doc, serverTimestamp, setDoc } = await import('firebase/firestore')
+  const user = await ensureSignedIn()
+  await withTimeout(
+    setDoc(doc(db, 'photos', docId), { reporterUid: user.uid, data, createdAt: serverTimestamp() }),
+    30000,
+  )
+}
+
 // Returns the report with `synced`: true if the barangay received it, false if
 // it was only saved on this phone (the Sent screen then offers SMS instead).
 // `synced` is null when Firebase isn't set up yet (local testing).
@@ -156,6 +208,8 @@ async function sendToFirestore(report) {
 export async function saveReport({ kind = 'emergency', type, notes, people, location, photo }) {
   const report = {
     id: String(Date.now()).slice(-5),
+    plannedId: newDocId(), // Firestore id, kept for resending
+    sendTries: 0,
     kind,
     type,
     notes: notes.trim().slice(0, 500),
@@ -177,10 +231,15 @@ export async function saveReport({ kind = 'emergency', type, notes, people, loca
   if (reportsLeftToday(kind) === 0 && (kind === 'complaint' || !firebaseReady)) {
     return { ...report, stopped: limitReason(kind) }
   }
-  if (firebaseReady) {
+  if (firebaseReady && !navigator.onLine) {
+    // No internet at all: keep it on the phone; it goes out by itself later.
+    report.synced = false
+  } else if (firebaseReady) {
     try {
       report.docId = await withTimeout(sendToFirestore(report), SEND_TIMEOUT_MS)
       report.synced = true
+      // In the background: the resident already sees "sent".
+      if (photo) sendPhoto(report.docId, photo).catch((err) => console.error('Kapit: hindi naipadala ang litrato', err))
     } catch (err) {
       if (err instanceof Stopped) return { ...report, stopped: err.reason }
       console.error('Kapit: hindi naipadala ang report', err)
@@ -243,10 +302,9 @@ export async function saveCheckin() {
   }
 }
 
-// Text message for "Ligtas ako" when there's no internet, e.g. "KAPIT LIGTAS 14.65012,120.95671"
+// Text message for "Ligtas ako" when there's no internet.
 export function buildSafeSmsBody(location) {
-  const where = location ? `${location.lat.toFixed(5)},${location.lng.toFixed(5)}` : 'walang GPS'
-  return `KAPIT LIGTAS ${where}`
+  return ['Kapit: Ligtas ako', placeLine(location), timeLine(new Date())].join('\n')
 }
 
 // Reports saved on this phone (newest first), including ones that never
@@ -337,9 +395,127 @@ export function watchReportStatus(docId, onStatus) {
   }
 }
 
-// Text message used when there's no internet, e.g. "KAPIT NAIIPIT 14.6512,120.9601 3 tao"
-export function buildSmsBody({ kind, type, location }) {
-  const where = location ? `${location.lat.toFixed(5)},${location.lng.toFixed(5)}` : 'walang GPS'
-  if (kind === 'complaint') return `KAPIT REKLAMO ${type.toUpperCase()} ${where}`
-  return `KAPIT ${type.toUpperCase()} ${where}`
+// Text messages used when there's no internet. Always in Tagalog, since
+// they're read by barangay staff, and easy to read on any phone, e.g.:
+//   Kapit Emergency: Baha
+//   Lokasyon: https://maps.google.com/?q=14.65120,120.95780 (±12 m)
+//   Detalye: hanggang tuhod na ang tubig
+//   Oras: Nob 9, 2:15 PM
+//   Report #12345
+// The first line stays the same so a future SMS gateway can read it.
+function placeLine(location) {
+  if (!location) return 'Lokasyon: walang GPS'
+  const accuracy = location.accuracy ? ` (±${location.accuracy} m)` : ''
+  return `Lokasyon: https://maps.google.com/?q=${location.lat.toFixed(5)},${location.lng.toFixed(5)}${accuracy}`
+}
+
+function timeLine(date) {
+  return `Oras: ${date.toLocaleString('fil-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+}
+
+export function buildSmsBody({ kind, type, location, notes, id, createdAt }) {
+  const lines = [
+    `Kapit ${kind === 'complaint' ? 'Reklamo' : 'Emergency'}: ${tl[`type.${type}`] ?? type}`,
+    placeLine(location),
+  ]
+  if (notes?.trim()) lines.push(`Detalye: ${notes.trim().slice(0, 200)}`)
+  lines.push(timeLine(createdAt ? new Date(createdAt) : new Date()))
+  if (id) lines.push(`Report #${id}`)
+  return lines.join('\n')
+}
+
+// Link that opens the phone's Messages app with the text ready. iPhones use
+// "&body=", Android "?body="; with no number the resident picks who to send to.
+export function smsHref(body, number = BARANGAY.smsNumber) {
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  return `sms:${number ?? ''}${ios ? '&' : '?'}body=${encodeURIComponent(body)}`
+}
+
+// ---------------------------------------------------------------------------
+// Sending later. A report that couldn't be sent (no internet, or the send
+// timed out) stays on the phone and goes out by itself once the internet is
+// back: when the app opens, comes back to the screen, or the phone reconnects.
+// It keeps the same Firestore id, so it can never arrive twice. Reports older
+// than RESEND_WITHIN_MS are left alone (by then the resident has called or
+// texted), and the notes say when it was really made.
+
+const RESEND_WITHIN_MS = 12 * 3600 * 1000
+const RESEND_TIMEOUT_MS = 30000 // not urgent anymore: give a slow connection time
+const RETRY_AFTER_MS = [15000, 30000, 60000] // after a failed try
+let retryTimer = null
+let failures = 0
+
+function newDocId() {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+  const bytes = crypto.getRandomValues(new Uint8Array(20))
+  return Array.from(bytes, (b) => chars[b % chars.length]).join('')
+}
+
+function updateLocal(plannedId, changes) {
+  try {
+    const reports = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]')
+    const i = reports.findIndex((r) => r.plannedId === plannedId)
+    if (i < 0) return
+    reports[i] = { ...reports[i], ...changes }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(reports))
+  } catch {
+    // Not saved; it will simply be tried again.
+  }
+}
+
+function lateNote(report) {
+  const made = new Date(report.createdAt)
+  if (Date.now() - made.getTime() < 2 * 60000) return report.notes
+  const when = made.toLocaleString('fil-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+  return `[Naantala dahil walang internet. Ginawa: ${when}] ${report.notes}`.slice(0, 500)
+}
+
+let resending = false
+
+export async function resendUnsent() {
+  if (resending || !navigator.onLine) return
+  let pending
+  try {
+    pending = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]').filter(
+      (r) => r.synced === false && r.plannedId && !r.gaveUp && Date.now() - new Date(r.createdAt).getTime() < RESEND_WITHIN_MS,
+    )
+  } catch {
+    return
+  }
+  if (!pending.length) return
+  const { firebaseReady } = await import('./firebase')
+  if (!firebaseReady) return
+  resending = true
+  clearTimeout(retryTimer)
+  try {
+    for (const r of pending) {
+      try {
+        const docId = await withTimeout(sendToFirestore({ ...r, notes: lateNote(r) }), RESEND_TIMEOUT_MS)
+        failures = 0
+        updateLocal(r.plannedId, { synced: true, docId })
+        window.dispatchEvent(new CustomEvent('kapit:sent', { detail: { plannedId: r.plannedId, docId } }))
+      } catch (err) {
+        if (err instanceof Stopped) {
+          updateLocal(r.plannedId, { gaveUp: err.reason })
+        } else {
+          console.error('Kapit: hindi pa rin naipadala, susubukan ulit mamaya', err)
+          // Still no good connection: try again soon, then less often.
+          retryTimer = setTimeout(resendUnsent, RETRY_AFTER_MS[Math.min(failures, RETRY_AFTER_MS.length - 1)])
+          failures++
+          break
+        }
+      }
+    }
+  } finally {
+    resending = false
+  }
+}
+
+// Starts the automatic resend. Called once when the app opens.
+export function startResending() {
+  resendUnsent()
+  // Right after reconnecting the network isn't ready yet: wait a moment.
+  window.addEventListener('online', () => setTimeout(resendUnsent, 3000))
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && resendUnsent())
+  setInterval(resendUnsent, 60000)
 }

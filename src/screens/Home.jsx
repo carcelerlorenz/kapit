@@ -1,13 +1,14 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import { LangContext, localeOf, useT } from '../i18n'
-import { BARANGAY, COMPLAINTS_PER_DAY, HOLD_MS } from '../config'
-import { buildSafeSmsBody, reportsLeftToday, saveCheckin, watchMyReports } from '../services/reports'
+import { BARANGAY, COMPLAINTS_PER_DAY, HOLD_MS, TEST_VERSION } from '../config'
+import { buildSafeSmsBody, reportsLeftToday, saveCheckin, smsHref, watchMyReports } from '../services/reports'
 import { watchActiveAlerts } from '../services/alerts'
 import { ALERT_ICONS } from '../components/alertIcons'
 import { isOpenStatus, statusLabel } from './statusLabel'
 import TypeIcon from '../components/TypeIcon'
 import { TYPE_COLORS } from '../components/typeIcons'
-import { Check, ChevronRight, ClipboardList, Lock, Mail, Megaphone, ShieldCheck, Siren, TriangleAlert } from 'lucide-react'
+import { Check, ChevronRight, ClipboardList, Download, Lock, Mail, Megaphone, ShieldCheck, Siren, TriangleAlert } from 'lucide-react'
+import { promptInstall, watchInstallable } from '../install'
 import TopBar from '../components/TopBar'
 
 export default function Home({ onEmergency, onComplaint, onPrivacy, onOpenReport, onMyReports }) {
@@ -17,6 +18,8 @@ export default function Home({ onEmergency, onComplaint, onPrivacy, onOpenReport
   const timer = useRef(null)
   const [mine, setMine] = useState([])
   const [alerts, setAlerts] = useState(null) // null = not loaded (or offline)
+  const [canInstall, setCanInstall] = useState(false) // Chrome says Kapit can be installed
+  useEffect(() => watchInstallable(setCanInstall), [])
   const [complaintLimit, setComplaintLimit] = useState(false) // tapped Reklamo after today's limit
   const { lang } = useContext(LangContext)
 
@@ -58,6 +61,12 @@ export default function Home({ onEmergency, onComplaint, onPrivacy, onOpenReport
   return (
     <>
       <TopBar showLang />
+      {TEST_VERSION && (
+        <p className="banner warn test-banner" role="note">
+          <span className="banner-icon" aria-hidden="true"><TriangleAlert size={20} strokeWidth={2.5} /></span>
+          {t('testBanner')}
+        </p>
+      )}
       {/* Barangay announcements: full width, right under the top bar. */}
       {alerts?.length > 0 && (
         <div className="home-alerts">
@@ -123,7 +132,7 @@ export default function Home({ onEmergency, onComplaint, onPrivacy, onOpenReport
             {safe?.failed && (
               <a
                 className="action-tile safe"
-                href={`sms:${BARANGAY.smsNumber}?body=${encodeURIComponent(buildSafeSmsBody(safe.location))}`}
+                href={smsHref(buildSafeSmsBody(safe.location))}
               >
                 <span className="tile-icon" aria-hidden="true"><Mail size={32} strokeWidth={2.25} /></span>
                 {t('safeSms')}
@@ -171,6 +180,13 @@ export default function Home({ onEmergency, onComplaint, onPrivacy, onOpenReport
             <button className="big-btn" onClick={onMyReports}>
               <span className="btn-icon" aria-hidden="true"><ClipboardList size={22} /></span>
               {t('myReports')} ({mine.length})
+            </button>
+          )}
+
+          {canInstall && (
+            <button className="big-btn" onClick={promptInstall}>
+              <span className="btn-icon" aria-hidden="true"><Download size={22} /></span>
+              {t('installApp')}
             </button>
           )}
 

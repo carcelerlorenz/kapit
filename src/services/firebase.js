@@ -47,12 +47,21 @@ export const auth = app ? getAuth(app) : null
 // Residents don't log in yet, so each phone gets an anonymous account. Its id
 // lets a resident follow only their own reports. Resident and staff login
 // with roles comes later.
+// Callers that ask at the same time (the Details screen's warm-up and a quick
+// Send) share one sign-in. Two parallel sign-ins made two accounts: the report
+// was saved under one while Firestore saw the other, and the rules refused it.
+let signingIn = null
+
 export async function ensureSignedIn() {
   if (!auth) return null
   await auth.authStateReady()
   if (auth.currentUser) return auth.currentUser
-  const cred = await signInAnonymously(auth)
-  return cred.user
+  signingIn ??= signInAnonymously(auth)
+    .then((cred) => cred.user)
+    .finally(() => {
+      signingIn = null
+    })
+  return signingIn
 }
 
 // Called when the Details screen opens, so the report sends faster later.
