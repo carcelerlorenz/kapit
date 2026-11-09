@@ -21,9 +21,10 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore'
 import { app, auth, db } from './firebase'
-import { getPriority } from './reports'
+import { getPriority, phDay } from './reports'
 import { logAction } from './logs'
 
 // BDRRMC staff side: login, live report list, status changes, manual encoding.
@@ -99,12 +100,37 @@ export function deleteReport(docId) {
   return deleteDoc(doc(db, 'reports', docId))
 }
 
-export function setReportStatus(docId, status) {
-  return updateDoc(doc(db, 'reports', docId), {
-    status,
-    updatedAt: serverTimestamp(),
-    updatedBy: auth.currentUser.uid,
-  })
+// report: the full report, when known. Verifying an emergency sent from the
+// app gives that phone one emergency back for that day (EMERGENCIES_PER_DAY),
+// once per report (`refunded`), so a resident whose reports are real never
+// runs out. firestore.rules checks it.
+export async function setReportStatus(docId, status, report = null) {
+  const change = { status, updatedAt: serverTimestamp(), updatedBy: auth.currentUser.uid }
+  const ref = doc(db, 'reports', docId)
+  const canRefund =
+    status === 'verified' &&
+    report?.source === 'app' &&
+    report.reporterUid &&
+    report.kind !== 'complaint' &&
+    !report.refunded
+  if (canRefund) {
+    try {
+      const limitRef = doc(db, 'limits', report.reporterUid)
+      const snap = await getDoc(limitRef)
+      const limit = snap.exists() ? snap.data() : null
+      if (limit && limit.day === phDay(report.createdAt.getTime()) && (limit.emergencies ?? 0) > 0) {
+        const batch = writeBatch(db)
+        batch.update(ref, { ...change, refunded: true })
+        batch.update(limitRef, { emergencies: limit.emergencies - 1, lastRefund: docId })
+        await batch.commit()
+        return
+      }
+    } catch (err) {
+      // Never let the refund stop a Verify: save the status alone below.
+      console.error('Kapit: hindi naibalik ang bilang ng emergency', err)
+    }
+  }
+  return updateDoc(ref, change)
 }
 
 // Reports received by radio, phone or walk-in. Staff took them, so they start
@@ -191,7 +217,10 @@ export async function changeOwnPassword(newPassword) {
   await updateDoc(doc(db, 'staff', auth.currentUser.uid), { mustChangePassword: false })
 }
 
-// Sends a "set a new password" email, for staff who forgot theirs.
+// Sends a "set a new password" email, for staff who forgot theirs (from the
+// Staff panel or the login screen). Sender name "Kapit Emergency App" is set
+// in Firebase Auth; Firebase doesn't allow changing the text on this project.
+// It doesn't say whether the email has an account.
 export function resendPasswordEmail(email) {
   return sendPasswordResetEmail(auth, email)
 }

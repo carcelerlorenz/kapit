@@ -29,9 +29,10 @@ export default function Details({ kind = 'emergency', type, onBack, onHome, onSe
   const [secondsLeft, setSecondsLeft] = useState(AUTO_SEND_SECONDS)
   const [sending, setSending] = useState(false)
   // Why sending from the app stopped: null | 'complaintLimit' | 'emergencyLimit' | 'blocked'.
-  // Known right away if this phone already reached today's limit.
+  // Known right away for complaints. Emergencies are checked when sending,
+  // since staff verifying one gives it back.
   const [stopped, setStopped] = useState(() =>
-    reportsLeftToday(kind) === 0 ? (isComplaint ? 'complaintLimit' : 'emergencyLimit') : null,
+    isComplaint && reportsLeftToday(kind) === 0 ? 'complaintLimit' : null,
   )
   const [online, setOnline] = useState(navigator.onLine)
   const [away, setAway] = useState(document.hidden) // in the camera or another app

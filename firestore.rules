@@ -59,13 +59,20 @@ service cloud.firestore {
             || (isStaff() && validStaffReport(request.resource.data)));
       allow read: if request.auth != null
         && (resource.data.reporterUid == request.auth.uid || isStaff());
-      // Staff change only the status (and who/when).
+      // Staff change only the status (and who/when). Verifying an emergency
+      // from the app may also mark it `refunded` (once), together with
+      // giving that phone one emergency back (see /limits).
       allow update: if isStaff()
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['status', 'updatedAt', 'updatedBy'])
+             .hasOnly(['status', 'updatedAt', 'updatedBy', 'refunded'])
         && request.resource.data.status in ['pending', 'verified', 'dispatched', 'resolved', 'rejected']
         && request.resource.data.updatedBy == request.auth.uid
-        && request.resource.data.updatedAt == request.time;
+        && request.resource.data.updatedAt == request.time
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['refunded'])
+            || (request.resource.data.refunded == true
+                && request.resource.data.status == 'verified'
+                && getAfter(/databases/$(database)/documents/limits/$(resource.data.reporterUid))
+                     .data.get('lastRefund', '') == reportId));
       // Super Admin removes fake, spam or test reports.
       allow delete: if isSuperAdmin();
     }
@@ -77,7 +84,7 @@ service cloud.firestore {
     // Nobody can lower or delete the count, so the only way around it is a
     // new anonymous account (clearing the browser), which App Check slows down.
     match /limits/{uid} {
-      allow read: if request.auth != null && request.auth.uid == uid;
+      allow read: if request.auth != null && (request.auth.uid == uid || isStaff());
       allow create: if validLimit(uid, request.resource.data)
         && countsUp(0, 0, request.resource.data);
       allow update: if validLimit(uid, request.resource.data)
@@ -85,6 +92,13 @@ service cloud.firestore {
              && countsUp(resource.data.get('complaints', 0), resource.data.get('emergencies', 0),
                          request.resource.data))
             || (resource.data.day != phDay() && countsUp(0, 0, request.resource.data)));
+      // Staff verifying an emergency from this phone give one back for the
+      // report's day, once per report, in the same batch as the Verify.
+      allow update: if isStaff()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['emergencies', 'lastRefund'])
+        && request.resource.data.emergencies == resource.data.get('emergencies', 0) - 1
+        && request.resource.data.emergencies >= 0
+        && validRefund(uid, request.resource.data.lastRefund, resource.data.day);
       allow delete: if false;
     }
 
@@ -188,6 +202,26 @@ service cloud.firestore {
 
     function limitDoc() {
       return /databases/$(database)/documents/limits/$(request.auth.uid);
+    }
+
+    // Day (Philippine time) of a timestamp, like phDay().
+    function phDayOf(t) {
+      let ph = t + duration.value(8, 'h');
+      return ph.year() * 10000 + ph.month() * 100 + ph.day();
+    }
+
+    // The emergency being verified: this phone's, sent from the app on the
+    // counted day, not refunded before, and marked refunded in this batch.
+    function validRefund(uid, reportId, day) {
+      let r = /databases/$(database)/documents/reports/$(reportId);
+      return reportId is string
+        && exists(r)
+        && get(r).data.reporterUid == uid
+        && get(r).data.source == 'app'
+        && get(r).data.get('kind', 'emergency') != 'complaint'
+        && get(r).data.get('refunded', false) == false
+        && getAfter(r).data.get('refunded', false) == true
+        && phDayOf(get(r).data.createdAt) == day;
     }
 
     function lastReportDoc(d) {

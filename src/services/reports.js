@@ -169,9 +169,14 @@ export async function saveReport({ kind = 'emergency', type, notes, people, loca
     synced: null,
   }
 
-  if (reportsLeftToday(kind) === 0) return { ...report, stopped: limitReason(kind) }
-
   const { firebaseReady } = await import('./firebase')
+
+  // The count kept on this phone can be too high for emergencies: staff
+  // verifying one gives it back. So with Firebase, only complaints are
+  // stopped here; emergencies are checked against Firestore when sending.
+  if (reportsLeftToday(kind) === 0 && (kind === 'complaint' || !firebaseReady)) {
+    return { ...report, stopped: limitReason(kind) }
+  }
   if (firebaseReady) {
     try {
       report.docId = await withTimeout(sendToFirestore(report), SEND_TIMEOUT_MS)

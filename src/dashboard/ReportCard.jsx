@@ -45,7 +45,7 @@ export default function ReportCard({
     setBusy(true)
     setFailed(false)
     try {
-      await setReportStatus(report.docId, status)
+      await setReportStatus(report.docId, status, report)
       logAction('report.status', { code: report.code, value: status })
       onChanged({ docId: report.docId, code: report.code, from: report.status, to: status })
     } catch (err) {

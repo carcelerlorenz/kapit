@@ -247,22 +247,26 @@ export default function Dashboard({ user, profile }) {
         <button className="dash-btn primary" onClick={() => setEncoding(true)}>
           <Plus size={18} strokeWidth={2.75} aria-hidden="true" /> {t('dash.encode')}
         </button>
+        {/* Leaders' panels, kept together as one group */}
         {isLeader(profile.role) && (
-          <button className="dash-btn" onClick={() => setManagingAlerts((v) => !v)} aria-pressed={managingAlerts}>
-            <Megaphone size={18} aria-hidden="true" /> {t('dash.alerts')}
-          </button>
+          <div className="dash-group">
+            <button className="dash-btn" onClick={() => setManagingAlerts((v) => !v)} aria-pressed={managingAlerts}>
+              <Megaphone size={18} aria-hidden="true" /> {t('dash.alerts')}
+            </button>
+            <button className="dash-btn" onClick={() => setManagingStaff((v) => !v)} aria-pressed={managingStaff}>
+              <Users size={18} aria-hidden="true" /> {t('staff.button')}
+            </button>
+            <button className="dash-btn" onClick={() => setViewingLogs(true)}>
+              <History size={18} aria-hidden="true" /> {t('log.button')}
+            </button>
+          </div>
         )}
-        {isLeader(profile.role) && (
-          <button className="dash-btn" onClick={() => setManagingStaff((v) => !v)} aria-pressed={managingStaff}>
-            <Users size={18} aria-hidden="true" /> {t('staff.button')}
-          </button>
-        )}
-        {isLeader(profile.role) && (
-          <button className="dash-btn" onClick={() => setViewingLogs(true)}>
-            <History size={18} aria-hidden="true" /> {t('log.button')}
-          </button>
-        )}
-        <button className="dash-btn export" onClick={() => downloadReportsCsv(visible, t, stats.phones)} disabled={visible.length === 0}>
+        <button
+          className="dash-btn export"
+          title={t('dash.exportHint')}
+          onClick={() => downloadReportsCsv(visible, t, stats.phones)}
+          disabled={visible.length === 0}
+        >
           <Download size={18} aria-hidden="true" /> {t('dash.export', { n: visible.length })}
         </button>
         <button className={`dash-btn sound ${soundOn ? 'on' : 'warn'}`} onClick={toggleSound} aria-pressed={soundOn}>
